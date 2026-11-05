@@ -48,6 +48,7 @@ setSealingPrimitives(contentCrypto);
 // traspaso empareja una vez por QR y se acaba, y una llave persistente convertiría
 // cada visita en la misma identidad reconocible ante el proxio sin que nadie lo
 // pida. Sigue siendo la llave del pilar, no una propia: solo cambia dónde se guarda.
+/** @type {object | null} */
 let memoryKeypair = null;
 setKeypairStore({
   get: async () => memoryKeypair,
@@ -154,7 +155,10 @@ const I18N = {
   },
 };
 
-/** El idioma vigente: el que eligió el usuario en el topbar, o el del navegador. */
+/**
+ * El idioma vigente: el que eligió el usuario en el topbar, o el del navegador.
+ * @returns {'es' | 'en'}
+ */
 function currentLang () {
   const docLang = (document.documentElement.lang || '').toLowerCase();
   if (docLang === 'es' || docLang === 'en') return docLang;
@@ -164,19 +168,38 @@ function currentLang () {
   return (navigator.language || 'es').toLowerCase().startsWith('en') ? 'en' : 'es';
 }
 
-/** Traduce una clave, con `{nombre}` sustituido por `vars.nombre`. */
+/** @typedef {keyof typeof I18N.es} I18nKey */
+
+/**
+ * ¿`key` es una clave de I18N? (Las claves de `data-i18n` llegan del HTML como texto.)
+ * @param {unknown} key
+ * @returns {key is I18nKey}
+ */
+function isI18nKey (key) {
+  return typeof key === 'string' && Object.hasOwn(I18N.es, key);
+}
+
+/**
+ * Traduce una clave, con `{nombre}` sustituido por `vars.nombre`.
+ * @param {string | undefined} key
+ * @param {Record<string, unknown>} [vars]
+ * @returns {string}
+ */
 function t (key, vars = {}) {
   const dict = I18N[currentLang()] || I18N.es;
-  const text = dict[key];
+  const text = isI18nKey(key) ? dict[key] : undefined;
   if (text === undefined) throw errorWithCode(`missing i18n key: ${key}`, 'i18n-missing');
   return text.replace(/\{(\w+)\}/g, (_, name) => String(vars[name] ?? ''));
 }
 
-/** Vuelve a pintar los textos estáticos marcados con `data-i18n*` (sin perder estado). */
+/**
+ * Vuelve a pintar los textos estáticos marcados con `data-i18n*` (sin perder estado).
+ * @param {ParentNode} [root]
+ */
 function applyI18n (root = document) {
-  root.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
-  root.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
-  root.querySelectorAll('[data-i18n-title]').forEach((el) => { el.setAttribute('title', t(el.dataset.i18nTitle)); });
+  /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('[data-i18n]')).forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('[data-i18n-aria]')).forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+  /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('[data-i18n-title]')).forEach((el) => { el.setAttribute('title', t(el.dataset.i18nTitle)); });
   document.title = t('title');
 }
 
@@ -186,9 +209,26 @@ const PAIRING_VERSION = '1';
 /** Una coordenada de P-256 en base64url: 32 bytes → 43 caracteres. */
 const COORD = /^[A-Za-z0-9_-]{43}$/;
 
-/** Error con un `code` estable: el contrato es el code, nunca la frase (§8.1). */
+/**
+ * Error con un `code` estable: el contrato es el code, nunca la frase (§8.1).
+ * @param {string} message
+ * @param {string} code
+ * @returns {Error & { code: string }}
+ */
 function errorWithCode (message, code) {
   return Object.assign(new Error(message), { code });
+}
+
+/**
+ * El elemento `id` de la pantalla pintada. Si falta es un fallo del render, y se dice con
+ * su nombre en vez de con un TypeError sobre null.
+ * @param {string} id
+ * @returns {HTMLElement}
+ */
+function byId (id) {
+  const el = document.getElementById(id);
+  if (!el) throw errorWithCode(`missing element #${id}`, 'missing-element');
+  return el;
 }
 
 /**
@@ -198,6 +238,9 @@ function errorWithCode (message, code) {
  * anuncia en `identify` y la que el destinatario escribe en `to_publickey` tienen
  * que salir byte a byte iguales. Por eso se construyen aquí y no con lo que
  * devuelva `exportKey`, que añade campos y no promete el orden.
+ * @param {string} x
+ * @param {string} y
+ * @returns {string}
  */
 function jwkString (x, y) {
   return JSON.stringify({ kty: 'EC', crv: 'P-256', x, y });
@@ -208,6 +251,8 @@ function jwkString (x, y) {
  *
  * Se mandan solo `x` e `y` porque el resto del JWK es constante y el QR se paga por
  * byte: así el código de emparejamiento ocupa 177 caracteres en vez de casi 300.
+ * @param {PeerKeys} keys
+ * @returns {string}
  */
 function encodePairing ({ publickey, encPub }) {
   const sign = JSON.parse(publickey);
@@ -215,7 +260,16 @@ function encodePairing ({ publickey, encPub }) {
   return [PAIRING_VERSION, sign.x, sign.y, enc.x, enc.y].join('.');
 }
 
-/** Lee el código de emparejamiento. Devuelve `null` si no es uno válido. */
+/**
+ * Las dos llaves públicas de una punta, como JWK en texto.
+ * @typedef {{ publickey: string, encPub: string }} PeerKeys
+ */
+
+/**
+ * Lee el código de emparejamiento. Devuelve `null` si no es uno válido.
+ * @param {unknown} raw
+ * @returns {PeerKeys | null}
+ */
 function decodePairing (raw) {
   const parts = String(raw || '').replace(/^#/, '').split('.');
   if (parts.length !== 5 || parts[0] !== PAIRING_VERSION) return null;
@@ -224,21 +278,61 @@ function decodePairing (raw) {
   return { publickey: jwkString(signX, signY), encPub: jwkString(encX, encY) };
 }
 
+/**
+ * Un archivo elegido para enviar.
+ * @typedef {object} FileInfo
+ * @property {string} id
+ * @property {File} file
+ * @property {string} name
+ * @property {number} size
+ * @property {string} type
+ * @property {boolean} shared
+ * @property {number} progress
+ * @property {'pending' | 'transferring' | 'sent' | 'completed' | 'shared'} status
+ */
+
+/**
+ * La señalización que se cruzan las dos puntas, ya abierta por el pilar. Llega de fuera:
+ * cada campo se comprueba antes de usarlo.
+ * @typedef {object} Signal
+ * @property {string} [type]
+ * @property {unknown} [publickey]
+ * @property {unknown} [encPub]
+ * @property {RTCSessionDescriptionInit} [sdp]
+ * @property {RTCIceCandidateInit} [candidate]
+ */
+
 class QRShareApp {
   constructor () {
+    /** @type {WebSocketProxyClient | null} */
     this.client = null;
-    this.publickey = null;      // mi llave de firma (por dónde me escriben)
-    this.encPub = null;         // mi llave de cifrado (con qué me sellan)
+    /** @type {string | null} mi llave de firma (por dónde me escriben) */
+    this.publickey = null;
+    /** @type {string | null} mi llave de cifrado (con qué me sellan) */
+    this.encPub = null;
+    /** @type {CryptoKey | null} */
     this.encPrivateKey = null;
-    this.peer = null;           // { publickey, encPub } del otro lado
+    /** @type {PeerKeys | null} las del otro lado */
+    this.peer = null;
+    /** @type {'sender' | 'receiver' | 'stale' | null} */
     this.role = null;
+    /** @type {RTCPeerConnection | null} */
     this.pc = null;
+    /** @type {RTCDataChannel | null} */
     this.dc = null;
+    /** @type {Map<string, FileInfo>} */
     this.files = new Map();
+    /** @type {ArrayBuffer[]} */
     this.receivedChunks = [];
     this.receivedBytes = 0;
+    /** @type {number} */
+    this.incomingSize = 0;
+    /** @type {string | null} */
+    this.currentFileId = null;
+    /** @type {Promise<unknown> | null} */
     this._identified = null;
 
+    /** @type {{ keyOrText: string, isError: boolean } | null} */
     this._status = null;
 
     // Asa para las pruebas de punta a punta (§5: las apps se prueban con Playwright).
@@ -285,7 +379,7 @@ class QRShareApp {
     const exported = JSON.parse(await getPublicKeyJwk());
     this.publickey = jwkString(exported.x, exported.y);
 
-    this.client = new WebSocketProxyClient({
+    const client = new WebSocketProxyClient({
       url: PROXY_URL,
       // Nada en claro, ni al enviar ni al recibir. Las dos direcciones, porque la
       // que falta es la que se salta el sellado entero (§4.1).
@@ -297,18 +391,21 @@ class QRShareApp {
       enableWebRTC: false,
     });
 
-    this.client.on('message', (from, payload, meta) => {
-      this.onSignal(payload, meta, from);
+    this.client = client;
+
+    client.on('message', (from, payload, meta) => {
+      this.onSignal(/** @type {Signal} */ (payload), meta, from);
     });
-    this.client.on('error', (error) => this.onTransportError(error));
+    client.on('error', (error) => this.onTransportError(error));
     // Una reconexión trae un token nuevo, y el proxio pierde a quién pertenecía el
     // anterior: hay que volver a identificarse o nadie puede escribirnos.
-    this.client.on('token', () => {
-      this._identified = this.identifySelf();
-      this._identified.catch((error) => this.reportFailure(t('errIdentify'), error));
+    client.on('token', () => {
+      const identified = this.identifySelf();
+      this._identified = identified;
+      identified.catch((error) => this.reportFailure(t('errIdentify'), error));
     });
 
-    await this.client.connect();
+    await client.connect();
     await this._identified;
 
     if (this.role === 'sender') this.onSenderReady();
@@ -316,6 +413,7 @@ class QRShareApp {
   }
 
   identifySelf () {
+    if (!this.client || !this.publickey) throw errorWithCode('identify before connect', 'not-ready');
     return this.client.identifyAs({ publickey: this.publickey, sign: signData });
   }
 
@@ -342,10 +440,12 @@ class QRShareApp {
    * El code importa: «no tengo la llave del otro lado» se arregla emparejando y «se
    * cayó la red» esperando, y confundirlos cuesta la tarde (§4.1).
    */
+  /** @param {object} payload */
   async sendSignal (payload) {
     if (!this.peer || !this.peer.publickey || !this.peer.encPub) {
       throw errorWithCode('sendSignal: no paired peer keys', 'unsealed');
     }
+    if (!this.client) throw errorWithCode('sendSignal before connect', 'not-ready');
     // `ephemeral`: la señalización caduca. Entregar una oferta SDP mañana no es
     // tarde, es incorrecto — reinicia una negociación imposible.
     await this.client.sendSealed([this.peer.publickey], payload, {
@@ -359,6 +459,11 @@ class QRShareApp {
    * primero que llega sin la llave lo descarta y el otro no ve nada nunca. Aquí solo
    * se comprueba que venía sellado.
    */
+  /**
+   * @param {Signal} payload
+   * @param {{ sealed?: boolean } | undefined} meta
+   * @param {string} from
+   */
   onSignal (payload, meta, from) {
     if (!meta || meta.sealed !== true) {
       this.reportFailure(t('errUnsealed'), errorWithCode(
@@ -369,6 +474,7 @@ class QRShareApp {
     else this.handleReceiverMessage(payload);
   }
 
+  /** @param {{ type?: string, reason?: string }} error */
   onTransportError (error) {
     const code = error && error.type;
     if (code === 'unsealed') {
@@ -384,10 +490,15 @@ class QRShareApp {
     console.error('[qrshare] transport error:', error);
   }
 
-  /** Un fallo se ve y se dice: nada de seguir como si nada. */
+  /**
+   * Un fallo se ve y se dice: nada de seguir como si nada.
+   * @param {string} text
+   * @param {unknown} error
+   */
   reportFailure (text, error) {
-    const code = error && error.code ? ` [${error.code}]` : '';
-    console.error('[qrshare] %s%s: %s', text, code, (error && error.message) || error);
+    const e = /** @type {{ code?: string, message?: string } | null | undefined} */ (error);
+    const code = e && e.code ? ` [${e.code}]` : '';
+    console.error('[qrshare] %s%s: %s', text, code, (e && e.message) || error);
     this.updateStatus(text + code, true);
     const banner = document.getElementById('appError');
     if (banner) {
@@ -405,7 +516,7 @@ class QRShareApp {
   }
 
   renderSenderUI () {
-    const app = document.getElementById('app');
+    const app = byId('app');
     app.innerHTML = `
       <div class="sender-container">
         <h1>QRShare</h1>
@@ -455,25 +566,27 @@ class QRShareApp {
     `;
     applyI18n(app);
 
-    document.getElementById('selectBtn').addEventListener('click', () => this.selectFile());
-    document.getElementById('fileInput').addEventListener('change', (e) => {
-      const file = e.target.files[0];
+    byId('selectBtn').addEventListener('click', () => this.selectFile());
+    const fileInput = /** @type {HTMLInputElement} */ (byId('fileInput'));
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
       if (file) {
         this.addFile(file);
       }
     });
-    document.getElementById('closeModal').addEventListener('click', () => this.closeModal());
-    document.getElementById('copyUrlBtn').addEventListener('click', () => this.copyUrl());
+    byId('closeModal').addEventListener('click', () => this.closeModal());
+    byId('copyUrlBtn').addEventListener('click', () => this.copyUrl());
 
-    document.getElementById('qrModal').addEventListener('click', (e) => {
-      if (e.target.id === 'qrModal') this.closeModal();
+    byId('qrModal').addEventListener('click', (e) => {
+      if (/** @type {HTMLElement} */ (e.target).id === 'qrModal') this.closeModal();
     });
   }
 
   selectFile () {
-    document.getElementById('fileInput').click();
+    byId('fileInput').click();
   }
 
+  /** @param {File} file */
   addFile (file) {
     const fileId = 'file_' + Date.now();
     this.files.set(fileId, {
@@ -491,9 +604,10 @@ class QRShareApp {
   }
 
   updateFilesTable () {
-    const table = document.querySelector('.files-table');
-    const tbody = document.getElementById('filesTableBody');
-    const emptyState = document.getElementById('emptyState');
+    const table = /** @type {HTMLElement | null} */ (document.querySelector('.files-table'));
+    if (!table) throw errorWithCode('missing element .files-table', 'missing-element');
+    const tbody = byId('filesTableBody');
+    const emptyState = byId('emptyState');
 
     if (this.files.size === 0) {
       table.style.display = 'none';
@@ -523,15 +637,20 @@ class QRShareApp {
       `;
 
       if (!fileInfo.shared) {
-        row.querySelector('.share-btn').addEventListener('click', () => this.shareFile(fileId));
+        row.querySelector('.share-btn')?.addEventListener('click', () => this.shareFile(fileId));
       } else {
-        row.querySelector('.show-qr-btn').addEventListener('click', () => this.showQR(fileId));
+        row.querySelector('.show-qr-btn')?.addEventListener('click', () => this.showQR(fileId));
       }
 
       tbody.appendChild(row);
     });
   }
 
+  /**
+   * @param {FileInfo['status']} status
+   * @param {number} progress
+   * @returns {string}
+   */
   getStatusText (status, progress) {
     if (status === 'pending') return t('statusPending');
     if (status === 'transferring') return t('statusTransferring', { progress });
@@ -540,8 +659,9 @@ class QRShareApp {
     return t('statusShared');
   }
 
+  /** @param {string} fileId */
   shareFile (fileId) {
-    const fileInfo = this.files.get(fileId);
+    const fileInfo = this.fileInfo(fileId);
     fileInfo.shared = true;
     fileInfo.status = 'shared';
     this.files.set(fileId, fileInfo);
@@ -549,8 +669,9 @@ class QRShareApp {
     this.showQR(fileId);
   }
 
+  /** @param {string} fileId */
   showQR (fileId) {
-    const fileInfo = this.files.get(fileId);
+    const fileInfo = this.fileInfo(fileId);
     let url;
     try {
       url = this.pairingUrl();
@@ -559,30 +680,31 @@ class QRShareApp {
       return;
     }
 
-    document.getElementById('modalFileName').textContent = fileInfo.name;
-    document.getElementById('modalFileUrl').textContent = url;
+    byId('modalFileName').textContent = fileInfo.name;
+    byId('modalFileUrl').textContent = url;
 
     // El QR del ecosistema (@dotrino/qr): se dibuja en el cliente, negro sobre blanco.
-    const qrContainer = document.getElementById('qrContainer');
+    const qrContainer = byId('qrContainer');
     qrContainer.innerHTML = qrSvg(url);
-    qrContainer.firstElementChild.setAttribute('width', '240');
-    qrContainer.firstElementChild.setAttribute('height', '240');
+    qrContainer.firstElementChild?.setAttribute('width', '240');
+    qrContainer.firstElementChild?.setAttribute('height', '240');
 
-    document.getElementById('qrModal').classList.add('show');
+    byId('qrModal').classList.add('show');
     this.currentFileId = fileId;
   }
 
   closeModal () {
-    document.getElementById('qrModal').classList.remove('show');
+    byId('qrModal').classList.remove('show');
   }
 
   copyUrl () {
-    const url = document.getElementById('modalFileUrl').textContent;
+    const url = byId('modalFileUrl').textContent || '';
     navigator.clipboard.writeText(url).catch((error) => {
       this.reportFailure(t('errCopy'), error);
     });
   }
 
+  /** @param {Signal} msg */
   handleSenderMessage (msg) {
     if (msg.type === 'hello') {
       // El QR va en una sola dirección: aquí es donde el emisor se entera de con
@@ -594,12 +716,21 @@ class QRShareApp {
       }
       this.peer = { publickey: msg.publickey, encPub: msg.encPub };
       console.log('[qrshare] receiver paired');
-      this.createOffer(this.currentFileId).catch((error) => {
+      const fileId = this.currentFileId;
+      if (!fileId) {
+        this.reportFailure(t('errOffer'), errorWithCode('hello before a file was shared', 'no-file'));
+        return;
+      }
+      this.createOffer(fileId).catch((error) => {
         this.reportFailure(t('errOffer'), error);
       });
     }
     else if (msg.type === 'answer') {
       console.log('[qrshare] answer received');
+      if (!msg.sdp) {
+        this.reportFailure(t('errAnswer'), errorWithCode('answer without sdp', 'bad-signal'));
+        return;
+      }
       if (this.pc) {
         this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
           .catch((error) => this.reportFailure(t('errAnswer'), error));
@@ -625,6 +756,7 @@ class QRShareApp {
     return pc;
   }
 
+  /** @param {RTCIceCandidateInit | undefined} candidate */
   addRemoteCandidate (candidate) {
     if (this.pc && candidate) {
       this.pc.addIceCandidate(new RTCIceCandidate(candidate))
@@ -632,28 +764,45 @@ class QRShareApp {
     }
   }
 
+  /** @param {string} fileId */
   async createOffer (fileId) {
-    this.pc = this.newPeerConnection();
-    this.dc = this.pc.createDataChannel('fileTransfer', { ordered: true });
+    const pc = this.newPeerConnection();
+    this.pc = pc;
+    const dc = pc.createDataChannel('fileTransfer', { ordered: true });
+    this.dc = dc;
 
-    this.dc.onopen = () => {
+    dc.onopen = () => {
       console.log('[qrshare] data channel open');
       this.startSendingFile(fileId);
     };
 
 
-    const offer = await this.pc.createOffer();
-    await this.pc.setLocalDescription(offer);
-    await this.sendSignal({ type: 'offer', sdp: this.pc.localDescription });
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await this.sendSignal({ type: 'offer', sdp: pc.localDescription });
   }
 
-  startSendingFile (fileId) {
+  /**
+   * El archivo `fileId`, que tiene que estar en la lista.
+   * @param {string} fileId
+   * @returns {FileInfo}
+   */
+  fileInfo (fileId) {
     const fileInfo = this.files.get(fileId);
+    if (!fileInfo) throw errorWithCode(`unknown file ${fileId}`, 'unknown-file');
+    return fileInfo;
+  }
+
+  /** @param {string} fileId */
+  startSendingFile (fileId) {
+    const fileInfo = this.fileInfo(fileId);
     const file = fileInfo.file;
     const CHUNK_SIZE = 64 * 1024;
+    const dc = this.dc;
+    if (!dc) throw errorWithCode('startSendingFile without a data channel', 'not-ready');
 
     // Metadatos del archivo
-    this.dc.send(JSON.stringify({
+    dc.send(JSON.stringify({
       type: 'metadata',
       name: file.name,
       size: file.size,
@@ -664,7 +813,7 @@ class QRShareApp {
 
     const sendNextChunk = () => {
       if (offset >= file.size) {
-        this.dc.send(JSON.stringify({ type: 'end' }));
+        dc.send(JSON.stringify({ type: 'end' }));
         fileInfo.status = 'sent';
         this.files.set(fileId, fileInfo);
         this.updateFilesTable();
@@ -672,9 +821,9 @@ class QRShareApp {
       }
 
       // Backpressure
-      if (this.dc.bufferedAmount > CHUNK_SIZE * 8) {
-        this.dc.onbufferedamountlow = () => {
-          this.dc.onbufferedamountlow = null;
+      if (dc.bufferedAmount > CHUNK_SIZE * 8) {
+        dc.onbufferedamountlow = () => {
+          dc.onbufferedamountlow = null;
           sendNextChunk();
         };
         return;
@@ -683,8 +832,9 @@ class QRShareApp {
       const chunk = file.slice(offset, offset + CHUNK_SIZE);
       const reader = new FileReader();
 
-      reader.onload = (e) => {
-        this.dc.send(e.target.result);
+      reader.onload = () => {
+        // readAsArrayBuffer: el resultado es un ArrayBuffer.
+        dc.send(/** @type {ArrayBuffer} */ (reader.result));
         offset += chunk.size;
 
         const progress = Math.round((offset / file.size) * 100);
@@ -693,9 +843,9 @@ class QRShareApp {
         this.files.set(fileId, fileInfo);
         this.updateFilesTable();
 
-        document.getElementById('transferProgress').style.display = 'block';
-        document.getElementById('progressFill').style.width = progress + '%';
-        document.getElementById('progressText').textContent = `${this.formatSize(offset)} / ${this.formatSize(file.size)} (${progress}%)`;
+        byId('transferProgress').style.display = 'block';
+        byId('progressFill').style.width = progress + '%';
+        byId('progressText').textContent = `${this.formatSize(offset)} / ${this.formatSize(file.size)} (${progress}%)`;
 
         setTimeout(sendNextChunk, 0);
       };
@@ -719,7 +869,7 @@ class QRShareApp {
   }
 
   renderReceiverUI () {
-    const app = document.getElementById('app');
+    const app = byId('app');
     app.innerHTML = `
       <div class="receiver-container">
         <h1>QRShare</h1>
@@ -748,7 +898,7 @@ class QRShareApp {
 
   /** Un enlace de una versión anterior, o roto: se dice, no se atiende a medias. */
   renderStaleLinkUI () {
-    const app = document.getElementById('app');
+    const app = byId('app');
     app.innerHTML = `
       <div class="receiver-container">
         <h1>QRShare</h1>
@@ -777,11 +927,15 @@ class QRShareApp {
    * Estado del receptor. Recibe una CLAVE de I18N (o un texto ya traducido cuando
    * viene de `reportFailure`): se recuerda cuál fue para repintarla si cambia el idioma.
    */
+  /**
+   * @param {string} keyOrText
+   * @param {boolean} [isError]
+   */
   updateStatus (keyOrText, isError = false) {
     this._status = { keyOrText, isError };
     const statusEl = document.getElementById('receiverStatus');
     if (statusEl) {
-      statusEl.textContent = I18N.es[keyOrText] !== undefined ? t(keyOrText) : keyOrText;
+      statusEl.textContent = isI18nKey(keyOrText) ? t(keyOrText) : keyOrText;
       statusEl.className = isError ? 'error' : '';
     }
   }
@@ -793,9 +947,14 @@ class QRShareApp {
     if (this._status) this.updateStatus(this._status.keyOrText, this._status.isError);
   }
 
+  /** @param {Signal} msg */
   handleReceiverMessage (msg) {
     if (msg.type === 'offer') {
       console.log('[qrshare] offer received');
+      if (!msg.sdp) {
+        this.reportFailure(t('errReply'), errorWithCode('offer without sdp', 'bad-signal'));
+        return;
+      }
       this.createAnswer(msg.sdp).catch((error) => {
         this.reportFailure(t('errReply'), error);
       });
@@ -805,31 +964,33 @@ class QRShareApp {
     }
   }
 
+  /** @param {RTCSessionDescriptionInit} offer */
   async createAnswer (offer) {
-    this.pc = this.newPeerConnection();
+    const pc = this.newPeerConnection();
+    this.pc = pc;
 
-
-    this.pc.ondatachannel = (e) => {
+    pc.ondatachannel = (e) => {
       this.dc = e.channel;
-      this.setupReceiverDataChannel();
+      this.setupReceiverDataChannel(e.channel);
     };
 
-    await this.pc.setRemoteDescription(new RTCSessionDescription(offer));
-    const answer = await this.pc.createAnswer();
-    await this.pc.setLocalDescription(answer);
-    await this.sendSignal({ type: 'answer', sdp: this.pc.localDescription });
+    await pc.setRemoteDescription(new RTCSessionDescription(offer));
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await this.sendSignal({ type: 'answer', sdp: pc.localDescription });
   }
 
-  setupReceiverDataChannel () {
-    this.dc.onmessage = (e) => {
+  /** @param {RTCDataChannel} dc */
+  setupReceiverDataChannel (dc) {
+    dc.onmessage = (e) => {
       if (typeof e.data === 'string') {
         const msg = JSON.parse(e.data);
         if (msg.type === 'metadata') {
           this.incomingSize = msg.size;
-          document.getElementById('fileInfoReceiver').style.display = 'block';
-          document.getElementById('receiverFileName').textContent = msg.name;
-          document.getElementById('receiverFileSize').textContent = this.formatSize(msg.size);
-          document.getElementById('progressContainerReceiver').style.display = 'block';
+          byId('fileInfoReceiver').style.display = 'block';
+          byId('receiverFileName').textContent = msg.name;
+          byId('receiverFileSize').textContent = this.formatSize(msg.size);
+          byId('progressContainerReceiver').style.display = 'block';
           this.updateStatus('receiving');
         }
         else if (msg.type === 'end') {
@@ -843,25 +1004,25 @@ class QRShareApp {
         const fileSize = this.incomingSize || 0;
         if (fileSize > 0) {
           const progress = Math.round((this.receivedBytes / fileSize) * 100);
-          document.getElementById('progressFill').style.width = progress + '%';
-          document.getElementById('progressText').textContent =
+          byId('progressFill').style.width = progress + '%';
+          byId('progressText').textContent =
             `${this.formatSize(this.receivedBytes)} / ${this.formatSize(fileSize)} (${progress}%)`;
         }
       }
     };
 
-    this.dc.onerror = (e) => {
+    dc.onerror = (e) => {
       console.error('[qrshare] data channel error:', e);
       this.updateStatus('transferError', true);
     };
   }
 
   completeTransfer () {
-    const fileName = document.getElementById('receiverFileName').textContent;
+    const fileName = byId('receiverFileName').textContent || '';
     const blob = new Blob(this.receivedChunks);
     const url = URL.createObjectURL(blob);
 
-    const downloadBtn = document.getElementById('downloadBtn');
+    const downloadBtn = byId('downloadBtn');
     downloadBtn.style.display = 'inline-block';
     downloadBtn.onclick = () => {
       const a = document.createElement('a');
@@ -871,12 +1032,13 @@ class QRShareApp {
     };
 
     this.updateStatus('transferDone');
-    document.getElementById('progressFill').style.width = '100%';
+    byId('progressFill').style.width = '100%';
     downloadBtn.click();
   }
 
   // ===== UTILS =====
 
+  /** @param {number} bytes @returns {string} */
   formatSize (bytes) {
     if (bytes < 1024) return bytes + ' B';
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
