@@ -15,5 +15,10 @@
     "pngjs": "5.0.0",
     "typescript": "5.9.3"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dotrino": {
+    "site": "qrshare",
+    "dist": ".",
+    "build": "npm ci && npm run type-check"
+  }
 }
