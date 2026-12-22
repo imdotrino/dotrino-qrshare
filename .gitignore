@@ -145,3 +145,8 @@ node_modules
 ehthumbs.db
 Thumbs.db
 build
+
+# Android
+android/.gradle/
+android/.kotlin/
+android/local.properties

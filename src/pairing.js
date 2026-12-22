@@ -2,8 +2,11 @@
  * EL CÓDIGO DEL QR. Lleva las dos llaves públicas de quien lo muestra (la de firma, por donde se le
  * escribe, y la de cifrado, con la que se le sella) y qué va a hacer quien lo escanea:
  *
- *   `1.…`   recibe lo que manda esta pantalla
- *   `R1.…`  manda a esta pantalla (el teléfono le pasa las fotos a la computadora)
+ *   `2.…`   recibe lo que manda esta pantalla
+ *   `R2.…`  manda a esta pantalla (el teléfono le pasa las fotos a la computadora)
+ *
+ * El número sube cuando cambia lo que se hablan los dos lados: un código de otra versión se dice en
+ * pantalla en vez de quedarse esperando. La app de Android arma este mismo código (`Pairing.kt`).
  *
  * Va en el `#fragment`, que no llega al servidor. Solo van `x` e `y` de cada llave: el resto del JWK
  * es constante y el QR se paga por byte.
@@ -16,7 +19,7 @@ const COORD = /^[A-Za-z0-9_-]{43}$/
 /** @typedef {'get' | 'give'} ScanMode  lo que hace quien escanea: recibir o mandar */
 
 /** @type {Record<ScanMode, string>} */
-const TAG = { get: '1', give: 'R1' }
+const TAG = { get: '2', give: 'R2' }
 
 /**
  * La forma canónica de una llave P-256, la MISMA en los dos lados: el proxio enruta comparando la

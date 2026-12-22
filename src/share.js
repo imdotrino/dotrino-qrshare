@@ -10,13 +10,18 @@
  * UNO A VARIOS: cada aparato que escanea es una pareja con su `sid`, al azar y dicho solo por dentro
  * del sobre. Varios teléfonos pueden escanear el mismo QR y a cada uno le llega todo.
  *
- * EN PIEZAS CON ACUSE: un archivo sale en piezas de 512 KB y cada una se acusa. Así el progreso es
- * el de verdad (lo que el otro ya tiene) y una pieza perdida se manda otra vez.
+ * EN PIEZAS CON ACUSE: un archivo sale en piezas y cada una se acusa. Así el progreso es el de verdad
+ * (lo que el otro ya tiene) y una pieza perdida se manda otra vez. El tamaño de pieza lo dice quien
+ * manda (`piece`): esta página, 512 KB; la app de Android, 32 KB por el canal directo.
+ *
+ * EL SOBRE ES EL DE LA IDENTIDAD (`identitySealing`) con la llave efímera de esta carga: es el que
+ * habla `dotrino-native`, así que la app y la página se entienden, y dice quién selló.
  */
 import {
-  WebSocketProxyClient, makeEncKeypair, setSealingPrimitives, setKeypairStore, getPublicKeyJwk, signData, RELAY_MAX_BYTES
+  WebSocketProxyClient, makeEncKeypair, setSealingPrimitives, setKeypairStore, getPublicKeyJwk, signData, identitySealing, RELAY_MAX_BYTES
 } from '@dotrino/proxy-client'
 import * as contentCrypto from '@dotrino/identity/content'
+import { base64ToBuf, keyIdentity } from '@dotrino/identity/e2e'
 import { jwkString } from './pairing.js'
 
 setSealingPrimitives(contentCrypto)
@@ -29,6 +34,13 @@ setKeypairStore({ get: async () => memoryKeypair, set: async (/** @type {any} */
 
 export const APP = 'qrshare'
 export const PIECE = 512 * 1024
+/** Lo que se acepta: la pieza más chica y cuántas por archivo. */
+const MIN_PIECE = 1024
+const MAX_PIECES = 1 << 22
+/** Lo recibido pasa a Blob en tramos de este tamaño: el navegador puede llevar un Blob al disco. */
+const RUN_BYTES = 8 * 1024 * 1024
+/** Un texto o un enlace se enseña en pantalla; más largo que esto va como un archivo cualquiera. */
+const TEXT_MAX_BYTES = 64 * 1024
 /** Piezas en camino sin acusar, por aparato. */
 const WINDOW = 6
 /** Sin noticias este rato, lo que falta se manda otra vez; a la quinta se da por perdido. */
@@ -38,9 +50,9 @@ const HELLO_EVERY_MS = 4000
 
 /** @typedef {import('./pairing.js').Keys} Keys */
 /** @typedef {'waiting' | 'sending' | 'done' | 'failed'} OutState */
-/** @typedef {{ id: string, file: File }} Picked */
-/** @typedef {{ id: string, file: File, state: OutState, got: Set<number>, of: number, code?: string }} OutItem */
-/** @typedef {{ id: string, name: string, size: number, mime: string, of: number, pieces: Uint8Array[], got: number, file: File | null }} InItem */
+/** @typedef {{ id: string, file: File, text: boolean }} Picked  `text`: un texto o enlace, para leerlo y no para guardarlo */
+/** @typedef {{ id: string, file: File, text: boolean, state: OutState, got: Set<number>, of: number, code?: string }} OutItem */
+/** @typedef {{ id: string, name: string, size: number, mime: string, of: number, piece: number, have: Uint8Array, pieces: Uint8Array[], runs: Blob[], runGot: number[], got: number, file: File | null, isText: boolean, text: string | null }} InItem */
 /**
  * @typedef {Keys & { sid: string, n: number, token: string | null, gives: boolean, out: OutItem[], pumping: boolean, wake: (() => void) | null, expected: number }} Peer
  */
@@ -50,6 +62,12 @@ const fail = (message, code) => Object.assign(new Error(message), { code })
 /** @param {unknown} e */
 const codeOf = (e) => /** @type {{ code?: string } | null} */ (e)?.code || 'failed'
 const randomId = () => crypto.randomUUID()
+/** Los bytes de una pieza; `dotrino-native` los manda en base64. @param {unknown} v @returns {Uint8Array | null} */
+const bytesOf = (v) => {
+  if (v instanceof Uint8Array) return v
+  if (typeof v !== 'string') return null
+  try { return new Uint8Array(base64ToBuf(v)) } catch { return null }
+}
 
 export class Share {
   /**
@@ -84,12 +102,14 @@ export class Share {
       app: APP,
       requireSealed: true,
       myEncPub: enc.encPub,
+      // Con las dos: los nodos de Dotrino le escriben al transporte con el sobre del pilar.
       myEncPrivateKey: enc.privateKey,
+      sealing: identitySealing(keyIdentity({ encPub: enc.encPub, privateKey: enc.privateKey }), { app: APP }),
       maxReconnectAttempts: Infinity
     })
     client.on('message', (/** @type {string} */ from, /** @type {any} */ payload, /** @type {any} */ meta) => {
       if (meta?.sealed !== true) return this.on.onFail('unsealed', fail(`unsealed message from ${from}`, 'unsealed'))
-      this.receive(from, payload)
+      this.receive(from, payload, meta)
     })
     client.on('error', (/** @type {any} */ e) => {
       if (e?.type === 'unsealed' || e?.type === 'undecipherable') this.on.onFail(e.type, e)
@@ -127,9 +147,12 @@ export class Share {
     await this.client.sendSealedTo(p.token, { ...msg, sid: p.sid }, { peerPubkey: p.publickey, peerEncPub: p.encPub })
   }
 
-  /** @param {string} from @param {any} m */
-  receive (from, m) {
+  /** @param {string} from @param {any} m @param {{ senderEncPub?: string }} meta quién selló */
+  receive (from, m, meta) {
     if (!m || typeof m !== 'object' || typeof m.sid !== 'string') return
+    // Lo tiene que haber sellado la llave de quien dice ser.
+    const claimed = m.type === 'hello' ? m.encPub : m.type === 'welcome' ? this.host?.encPub : this.peers.get(m.sid)?.encPub
+    if (!claimed || meta.senderEncPub !== claimed) return
     if (m.type === 'hello' && !this.host) return this.onHello(m)
     if (m.type === 'welcome' && this.host && m.sid === this.host.sid && typeof m.token === 'string') return this.onWelcome(m)
     const p = this.peers.get(m.sid)
@@ -182,7 +205,19 @@ export class Share {
 
   /** @param {Iterable<File>} files */
   pick (files) {
-    for (const file of files) this.picked.push({ id: randomId(), file })
+    for (const file of files) this.picked.push({ id: randomId(), file, text: false })
+    this.offer()
+  }
+
+  /** Un texto o un enlace. @param {string} text @param {string} name su nombre, si va como archivo por largo */
+  pickText (text, name) {
+    const file = new File([text], name, { type: 'text/plain' })
+    this.picked.push({ id: randomId(), file, text: file.size <= TEXT_MAX_BYTES })
+    this.offer()
+  }
+
+  /** Lo elegido, a todos los que ya escanearon. */
+  offer () {
     for (const p of this.peers.values()) this.queue(p)
     this.on.onChange()
   }
@@ -190,8 +225,8 @@ export class Share {
   /** Pone en la cola de `p` lo elegido que todavía no tenía, y la mueve. @param {Peer} p */
   queue (p) {
     if (p.gives) return
-    for (const { id, file } of this.picked) {
-      if (!p.out.some((x) => x.id === id)) p.out.push({ id, file, state: 'waiting', got: new Set(), of: Math.max(1, Math.ceil(file.size / PIECE)) })
+    for (const { id, file, text } of this.picked) {
+      if (!p.out.some((x) => x.id === id)) p.out.push({ id, file, text, state: 'waiting', got: new Set(), of: Math.max(1, Math.ceil(file.size / PIECE)) })
     }
     this.pump(p)
   }
@@ -240,7 +275,7 @@ export class Share {
       if (next < of && sent.size - got.size < WINDOW) {
         sent.add(next)
         const data = new Uint8Array(await file.slice(next * PIECE, (next + 1) * PIECE).arrayBuffer())
-        await this.say(p, { type: 'piece', id: item.id, i: next, of, name: file.name, size: file.size, mime: file.type, count: p.out.length, data })
+        await this.say(p, { type: 'piece', id: item.id, i: next, of, piece: PIECE, name: file.name, size: file.size, mime: file.type, text: item.text, count: p.out.length, data })
         continue
       }
       const before = got.size
@@ -254,27 +289,49 @@ export class Share {
   /** @param {Peer} p @param {any} m */
   onPiece (p, m) {
     if (!p.gives) return
-    const { id, i, of, name, size, mime, data } = m
-    if (typeof id !== 'string' || !(data instanceof Uint8Array) || !Number.isSafeInteger(size) || size < 0) return
-    if (of !== Math.max(1, Math.ceil(size / PIECE)) || !Number.isInteger(i) || i < 0 || i >= of) return
-    if (data.length !== Math.min(PIECE, size - i * PIECE)) return
+    const { id, i, of, piece, name, size, mime } = m
+    const data = bytesOf(m.data)
+    if (typeof id !== 'string' || !data || !Number.isSafeInteger(size) || size < 0) return
+    if (!Number.isInteger(piece) || piece < MIN_PIECE || piece > PIECE) return
+    if (of !== Math.max(1, Math.ceil(size / piece)) || of > MAX_PIECES || !Number.isInteger(i) || i < 0 || i >= of) return
+    if (data.length !== Math.min(piece, size - i * piece)) return
     const key = p.sid + '|' + id
     let item = this.incoming.get(key)
     if (!item) {
-      item = { id: key, name: typeof name === 'string' && name ? name.slice(0, 200) : 'archivo', size, mime: typeof mime === 'string' ? mime : '', of, pieces: [], got: 0, file: null }
+      const isText = m.text === true && size <= TEXT_MAX_BYTES
+      item = { id: key, name: typeof name === 'string' && name ? name.slice(0, 200) : 'file', size, mime: typeof mime === 'string' ? mime : '', of, piece, have: new Uint8Array(of), pieces: [], runs: [], runGot: [], got: 0, file: null, isText, text: null }
       this.incoming.set(key, item)
     }
+    if (item.of !== of || item.piece !== piece || item.size !== size) return
     p.expected = Math.max(p.expected, Number.isInteger(m.count) ? m.count : 0)
-    if (item.of === of && !item.file && !item.pieces[i]) {
-      item.pieces[i] = data
-      item.got++
-      if (item.got === of) {
-        item.file = new File(/** @type {BlobPart[]} */ (item.pieces), item.name, { type: item.mime })
-        item.pieces = []
-        this.on.onReceived(item)
-      }
+    if (!item.have[i]) {
+      this.keep(item, i, data)
+      if (item.got === of) this.finish(item)
       this.on.onChange()
     }
     this.say(p, { type: 'got', id, i }).catch((e) => console.warn('[qrshare] could not acknowledge a piece:', codeOf(e), e))
+  }
+
+  /** Guarda una pieza; un tramo completo pasa a Blob y sale de la memoria de la página. @param {InItem} item @param {number} i @param {Uint8Array} data */
+  keep (item, i, data) {
+    item.have[i] = 1
+    item.got++
+    item.pieces[i] = data
+    const per = Math.ceil(RUN_BYTES / item.piece)
+    const run = Math.floor(i / per)
+    const from = run * per
+    const to = Math.min(item.of, from + per)
+    item.runGot[run] = (item.runGot[run] || 0) + 1
+    if (item.runGot[run] < to - from) return
+    item.runs[run] = new Blob(/** @type {BlobPart[]} */ (item.pieces.slice(from, to)))
+    for (let k = from; k < to; k++) delete item.pieces[k]
+  }
+
+  /** @param {InItem} item */
+  finish (item) {
+    const file = item.file = new File(item.runs, item.name, { type: item.mime })
+    item.runs = []
+    if (!item.isText) return this.on.onReceived(item)
+    file.text().then((text) => { item.text = text; this.on.onChange() }, (e) => this.on.onFail('other', e))
   }
 }

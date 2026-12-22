@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A name, the same in every language. The other texts come from assets/i18n.json. -->
+    <string name="app_name" translatable="false">Dotrino Share</string>
+</resources>

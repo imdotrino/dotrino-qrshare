@@ -34,6 +34,13 @@ export const I18N = {
     receivingN: 'Recibiendo {done} de {total}…',
     receivedOne: 'Llegó 1 archivo',
     receivedMany: 'Llegaron los {n} archivos',
+    preparing: 'Preparando lo que compartiste…',
+    pickedText: 'Un texto listo',
+    textFile: 'Texto',
+    copy: 'Copiar',
+    copied: 'Copiado',
+    openLink: 'Abrir enlace',
+    receivedText: 'Llegó un texto',
     save: 'Guardar',
     saveAll: 'Guardar todo',
     saveHint: 'También puedes tocar uno para guardar solo ese.',
@@ -43,6 +50,7 @@ export const I18N = {
     'err_needs-direct': 'es muy grande para el proxy (hasta {mb} MB) y los dos aparatos no se ven directo: conéctalos al mismo wifi',
     'err_no-answer': 'el otro aparato dejó de contestar',
     err_connect: 'No se pudo conectar. Revisa tu internet y recarga.',
+    err_share: 'No se pudo abrir lo que compartiste. Puede ser muy grande para el navegador: elígelo aquí.',
     err_other: 'algo falló en el envío'
   },
   en: {
@@ -77,6 +85,13 @@ export const I18N = {
     receivingN: 'Receiving {done} of {total}…',
     receivedOne: '1 file received',
     receivedMany: 'All {n} files received',
+    preparing: 'Getting what you shared ready…',
+    pickedText: 'A text is ready',
+    textFile: 'Text',
+    copy: 'Copy',
+    copied: 'Copied',
+    openLink: 'Open link',
+    receivedText: 'A text arrived',
     save: 'Save',
     saveAll: 'Save all',
     saveHint: 'You can also tap one to save just that one.',
@@ -86,6 +101,7 @@ export const I18N = {
     'err_needs-direct': 'it is too big for the proxy (up to {mb} MB) and the two devices cannot reach each other directly: put them on the same Wi-Fi',
     'err_no-answer': 'the other device stopped answering',
     err_connect: 'Could not connect. Check your internet and reload.',
+    err_share: 'Could not open what you shared. It may be too big for the browser: pick it here.',
     err_other: 'something failed while sending'
   }
 }

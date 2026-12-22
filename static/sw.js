@@ -5,7 +5,9 @@
 // ámbito genérico de un worker, así que se dice aquí una vez.
 const sw = /** @type {ServiceWorkerGlobalScope} */ (/** @type {unknown} */ (self));
 
-const CACHE = 'qrshare-v11';
+const CACHE = 'qrshare-v12';
+// Lo que llega por «Compartir» espera aquí hasta que la página lo recoge (src/inbox.js).
+const INBOX = 'qrshare-inbox';
 const ASSETS = [
   './',
   './index.html',
@@ -23,12 +25,47 @@ sw.addEventListener('install', e => {
 sw.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k !== CACHE && k !== INBOX).map(k => caches.delete(k)))
     ).then(() => sw.clients.claim())
   );
 });
 
+/**
+ * COMPARTIR (share_target del manifest): el sistema manda un POST con los archivos y el texto. Se
+ * guardan en el disco (Cache Storage) y se abre la app, que los recoge por su id. Solo se guarda lo
+ * último compartido.
+ * @param {Request} request @returns {Promise<Response>}
+ */
+async function receiveShare (request) {
+  try {
+    const form = await request.formData();
+    const id = crypto.randomUUID();
+    await caches.delete(INBOX);
+    const box = await caches.open(INBOX);
+    /** @type {{ name: string, type: string, lastModified: number }[]} */
+    const files = [];
+    for (const file of form.getAll('files')) {
+      if (!(file instanceof File)) continue;
+      await box.put(`./inbox/${id}/${files.length}`, new Response(file));
+      files.push({ name: file.name, type: file.type, lastModified: file.lastModified });
+    }
+    /** @param {string} key */
+    const field = key => { const v = form.get(key); return typeof v === 'string' ? v.trim() : ''; };
+    const index = { files, title: field('title'), text: field('text'), url: field('url') };
+    await box.put(`./inbox/${id}`, new Response(JSON.stringify(index)));
+    return Response.redirect(`./#share=${id}`, 303);
+  } catch (err) {
+    // La página no encuentra ese id y lo dice en pantalla.
+    console.error('[qrshare] could not take what was shared:', err);
+    return Response.redirect('./#share=failed', 303);
+  }
+}
+
 sw.addEventListener('fetch', e => {
+  if (e.request.method === 'POST' && e.request.url === new URL('./share', sw.registration.scope).href) {
+    e.respondWith(receiveShare(e.request));
+    return;
+  }
   if (e.request.method !== 'GET') return;
 
   const url = new URL(e.request.url);

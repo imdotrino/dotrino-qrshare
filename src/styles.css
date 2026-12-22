@@ -34,6 +34,8 @@ button.thumb:not(:disabled) { cursor: pointer; }
 .ext { font-weight: 700; font-size: .85rem; }
 .picked, .received { display: grid; gap: .75rem; }
 .received .btn { flex: none; }
+.text { background: var(--dt-bg); border-radius: var(--dt-radius); padding: 1rem; display: grid; gap: .75rem; }
+.text p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .peers { list-style: none; padding: 0; display: grid; gap: .6rem; }
 .peers li { background: var(--dt-bg); border-radius: var(--dt-radius); padding: .75rem 1rem; display: grid; gap: .45rem; justify-items: start; }
 .line { display: flex; justify-content: space-between; gap: .75rem; width: 100%; }

@@ -2,8 +2,10 @@
  * QRShare — las pantallas. Son tres:
  *
  *   · inicio: enviar desde aquí, o recibir aquí lo que manda un teléfono que escanea
- *   · `#1.…`  escaneé para RECIBIR
- *   · `#R1.…` escaneé para MANDAR a la otra pantalla
+ *   · `#2.…`  escaneé para RECIBIR
+ *   · `#R2.…` escaneé para MANDAR a la otra pantalla
+ *
+ * Lo que llega por «Compartir» entra por `#share=<id>` y abre directo el envío (`inbox.js`).
  *
  * El traspaso (conexión, sellado, piezas) está en `share.js`. Todo texto que viene de fuera —el
  * nombre de un archivo— se pone con `textContent`, nunca como HTML.
@@ -14,6 +16,7 @@ import '@dotrino/topbar'
 import { qrSvg } from '@dotrino/qr/svg'
 import { decodePairing, encodePairing } from './pairing.js'
 import { Share } from './share.js'
+import { shareId, takeShared } from './inbox.js'
 import { t, errorText } from './i18n.js'
 
 /** @typedef {import('./share.js').InItem} InItem */
@@ -21,7 +24,8 @@ import { t, errorText } from './i18n.js'
 
 const app = /** @type {HTMLElement} */ (document.getElementById('app'))
 const pairing = decodePairing(location.hash)
-const stale = !pairing && (location.hash.length > 1 || new URLSearchParams(location.search).has('peer'))
+const shared = shareId(location.hash)
+const stale = !pairing && !shared && (location.hash.length > 1 || new URLSearchParams(location.search).has('peer'))
 const role = stale ? 'stale' : pairing ? pairing.mode : 'home'
 /** Un teléfono o una tableta: ahí «guardar» abre la hoja del sistema, que las deja en Fotos. */
 const touch = matchMedia('(pointer: coarse)').matches
@@ -29,6 +33,8 @@ const touch = matchMedia('(pointer: coarse)').matches
 /** @type {string | null} el último fallo que hay que enseñar */
 let failure = null
 let slow = false
+/** Lo compartido se está leyendo: el envío sale en cuanto esté. */
+let preparing = !!shared
 
 /**
  * @param {string} tag @param {Record<string, any>} [props] @param {...(Node | string | null | false)} kids
@@ -88,6 +94,7 @@ const pickers = (/** @type {string} */ first) => h('div', { class: 'row' },
 function pickedView () {
   if (!share.picked.length) return null
   const n = share.picked.length
+  if (n === 1 && share.picked[0].text) return h('p', { class: 'dim', 'data-testid': 'picked' }, t('pickedText'))
   const size = sizeText(share.picked.reduce((s, x) => s + x.file.size, 0))
   const shown = share.picked.slice(0, 12)
   return h('div', { class: 'picked' },
@@ -152,18 +159,42 @@ async function save (files) {
   for (const f of files) { download(f); await new Promise((resolve) => setTimeout(resolve, 250)) }
 }
 
+/** @type {string | null} el texto recién copiado */
+let copiedText = null
+/** @param {string} id @param {string} text */
+async function copyText (id, text) {
+  await navigator.clipboard.writeText(text)
+  copiedText = id; render()
+  setTimeout(() => { copiedText = null; render() }, 2500)
+}
+
+/** Un texto que llegó: se lee aquí, se copia y, si trae un enlace, se abre. @param {InItem} item */
+function textView (item) {
+  const text = item.text
+  if (text === null) return null
+  const link = /https?:\/\/[^\s<>"]+/i.exec(text)?.[0]
+  return h('div', { class: 'text', 'data-testid': 'text' },
+    h('p', {}, text),
+    h('div', { class: 'row' },
+      !!link && h('a', { class: 'btn primary', href: link, target: '_blank', rel: 'noopener noreferrer', 'data-testid': 'open-link' }, t('openLink')),
+      h('button', { class: 'btn quiet', onclick: () => copyText(item.id, text).catch((e) => onFail('other', e)) }, copiedText === item.id ? t('copied') : t('copy'))))
+}
+
 function inView () {
   const items = [...share.incoming.values()]
   if (!items.length) return null
-  const ready = /** @type {File[]} */ (items.map((x) => x.file).filter(Boolean))
+  const files = items.filter((x) => !x.isText)
+  const ready = /** @type {File[]} */ (files.map((x) => x.file).filter(Boolean))
+  const done = items.filter((x) => x.file).length
   const total = Math.max(items.length, [...share.peers.values()].reduce((s, p) => s + p.expected, 0))
-  const all = ready.length === total
-  return h('div', { class: 'received', 'data-testid': 'received', 'data-ready': ready.length },
-    h('p', { class: all ? 'good big' : 'dim', 'data-testid': 'in-status', 'data-done': all },
-      all ? (total === 1 ? t('receivedOne') : t('receivedMany', { n: total })) : t('receivingN', { done: ready.length, total })),
+  const all = done === total
+  const summary = total > 1 ? t('receivedMany', { n: total }) : files.length ? t('receivedOne') : t('receivedText')
+  return h('div', { class: 'received', 'data-testid': 'received', 'data-ready': done },
+    h('p', { class: all ? 'good big' : 'dim', 'data-testid': 'in-status', 'data-done': all }, all ? summary : t('receivingN', { done, total })),
     !all && bar(items.reduce((s, x) => s + (x.file ? 1 : x.got / x.of), 0), total),
+    ...items.filter((x) => x.isText).map(textView),
     ready.length > 0 && h('button', { class: 'btn primary', 'data-testid': 'save-all', onclick: () => save(ready) }, ready.length === 1 ? t('save') : t('saveAll')),
-    h('div', { class: 'thumbs' }, ...items.map((x) => {
+    files.length > 0 && h('div', { class: 'thumbs' }, ...files.map((x) => {
       const f = x.file
       return h('button', { class: 'thumb' + (f ? '' : ' pending'), title: x.name, disabled: !f, onclick: () => f && save([f]) },
         thumb(f, x.name), h('small', {}, x.name))
@@ -176,6 +207,7 @@ const again = () => h('a', { class: 'btn quiet', href: './', onclick: (/** @type
 // ---------- pantallas ----------
 
 function home () {
+  if (preparing) return [h('section', { class: 'card' }, h('h2', {}, t('send')), h('p', { class: 'dim', 'data-testid': 'preparing' }, t('preparing')))]
   const picked = share.picked.length > 0
   const givers = [...share.peers.values()].some((p) => p.gives)
   const got = inView()
@@ -259,7 +291,19 @@ addEventListener('beforeunload', (e) => {
 document.addEventListener('dotrino-lang', render)
 document.addEventListener('visibilitychange', stayAwake)
 
+/** Lo que mandó «Compartir»: se recoge y queda elegido. @param {string} id */
+async function openShared (id) {
+  // Se quita de la dirección: al recargar ya no hay nada que recoger con ese id.
+  history.replaceState(null, '', location.pathname)
+  try {
+    const { files, text } = await takeShared(id)
+    if (files.length) share.pick(files)
+    if (text) share.pickText(text, t('textFile') + '.txt')
+  } finally { preparing = false; render() }
+}
+
 paint()
+if (shared) openShared(shared).catch((e) => onFail('share', e))
 if (role !== 'stale') {
   stayAwake()
   if (role !== 'home') setTimeout(() => { if (!share.linked) { slow = true; render() } }, 15_000)
