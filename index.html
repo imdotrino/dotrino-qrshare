@@ -3,33 +3,26 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>QRShare — envía archivos con un código QR</title>
+  <title>QRShare — pasa fotos y archivos con un código QR</title>
     <meta name="theme-color" content="#00658c" />
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="icon" type="image/x-icon" href="favicon.ico">
-  <meta name="description" content="Envía un archivo de un dispositivo a otro escaneando un código QR. Viaja directo entre los dos, sin subirse a ningún servidor." />
+  <meta name="description" content="Pasa fotos, videos y archivos de un aparato a otro escaneando un código QR. Van cifrados de punta a punta, sin cuenta y sin quedarse en ningún servidor." />
   <link rel="canonical" href="https://qrshare.dotrino.com/" />
   <meta property="og:type" content="website" />
     <meta property="og:locale" content="es_ES" />
   <meta property="og:locale:alternate" content="en_US" />
   <meta property="og:site_name" content="Dotrino" />
   <meta property="og:title" content="QRShare" />
-  <meta property="og:description" content="Envía un archivo de un dispositivo a otro escaneando un código QR. Viaja directo entre los dos, sin subirse a ningún servidor." />
+  <meta property="og:description" content="Pasa fotos, videos y archivos de un aparato a otro escaneando un código QR. Van cifrados de punta a punta, sin cuenta y sin quedarse en ningún servidor." />
   <meta property="og:url" content="https://qrshare.dotrino.com/" />
   <meta property="og:image" content="https://qrshare.dotrino.com/og.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="QRShare" />
-  <meta name="twitter:description" content="Envía un archivo de un dispositivo a otro escaneando un código QR. Viaja directo entre los dos, sin subirse a ningún servidor." />
+  <meta name="twitter:description" content="Pasa fotos, videos y archivos de un aparato a otro escaneando un código QR. Van cifrados de punta a punta, sin cuenta y sin quedarse en ningún servidor." />
   <meta name="twitter:image" content="https://qrshare.dotrino.com/og.jpg" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@dotrino/theme@0.1/src/theme.css">
-  <link rel="stylesheet" href="styles.css">
-  <!-- Barra superior estándar del ecosistema (@dotrino/topbar, CONVENCIONES §5/§6.1).
-       OJO: por CDN va SIEMPRE con +esm, no con /src/index.js (sus imports desnudos
-       no resuelven en el navegador). Trae dentro <dotrino-back>, <dotrino-support>,
-       toggle de idioma y botón de perfil. -->
-  <script type="module" src="https://cdn.jsdelivr.net/npm/@dotrino/topbar@0.17/+esm"></script>
   <!-- Analítica cookieless autohosteada (GoatCounter); no cuenta en localhost/LAN. -->
   <script>window.goatcounter={path:function(p){return location.hostname+p}}</script>
   <script data-goatcounter="https://goat.dotrino.com/count" async src="https://goat.dotrino.com/count.js"></script>
@@ -39,7 +32,7 @@
       "@type": "WebApplication",
       "name": "QRShare",
       "url": "https://qrshare.dotrino.com/",
-      "description": "Envía un archivo de un dispositivo a otro escaneando un código QR. Viaja directo entre los dos, sin subirse a ningún servidor.",
+      "description": "Pasa fotos, videos y archivos de un aparato a otro escaneando un código QR. Van cifrados de punta a punta, sin cuenta y sin quedarse en ningún servidor.",
       "applicationCategory": "UtilitiesApplication",
       "operatingSystem": "Web",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -54,7 +47,7 @@
   <link rel="apple-touch-icon" href="./icon-192.png" />
 </head>
 <body>
-    <!--dotrino-prerender--><main id="dotrino-prerender"><h1>QRShare — envía archivos con un código QR</h1><p>Envía un archivo de un dispositivo a otro escaneando un código QR. Viaja directo entre los dos, sin subirse a ningún servidor.</p><p><a href="https://dotrino.com/">Todas las aplicaciones de Dotrino</a> · <a href="https://wiki.dotrino.com/">Documentación</a></p></main><script>document.getElementById('dotrino-prerender').remove()</script><!--/dotrino-prerender-->
+    <!--dotrino-prerender--><main id="dotrino-prerender"><h1>QRShare — pasa fotos y archivos con un código QR</h1><p>Pasa fotos, videos y archivos de un aparato a otro escaneando un código QR. Van cifrados de punta a punta, sin cuenta y sin quedarse en ningún servidor.</p><p><a href="https://dotrino.com/">Todas las aplicaciones de Dotrino</a> · <a href="https://wiki.dotrino.com/">Documentación</a></p></main><script>document.getElementById('dotrino-prerender').remove()</script><!--/dotrino-prerender-->
   <dotrino-topbar brand="QRShare" icon="./icon.svg"
     support-repo="imdotrino/dotrino-qrshare"
     support-discord="https://discord.gg/D648uq7cth"
@@ -63,10 +56,7 @@
     <div id="app"></div>
   </main>
 
-  <!-- App. Es un MÓDULO porque importa el pilar del transporte
-       (@dotrino/proxy-client) y el sellado de @dotrino/identity desde jsDelivr,
-       siempre por `+esm` (los imports desnudos no resuelven en el navegador). -->
-  <script type="module" src="app.js"></script>
+  <script type="module" src="/src/app.js"></script>
   <script>
     // Registro del service worker (§3): la app queda disponible sin conexión.
     if ('serviceWorker' in navigator) {

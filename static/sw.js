@@ -5,7 +5,7 @@
 // ámbito genérico de un worker, así que se dice aquí una vez.
 const sw = /** @type {ServiceWorkerGlobalScope} */ (/** @type {unknown} */ (self));
 
-const CACHE = 'qrshare-v10';
+const CACHE = 'qrshare-v11';
 const ASSETS = [
   './',
   './index.html',
